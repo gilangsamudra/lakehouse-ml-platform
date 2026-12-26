@@ -1,0 +1,197 @@
+id: job_market_pipeline_v2
+namespace: project01.job_market
+description: 'Job-market medallion lane v2 (Phase 2): conform -> dbt build --target prod (gold.job_market_daily + gold.training_set) -> features --reference-only (gold.train_reference) -> train -> score -> monitor. Python keeps ingest/conform; the SQL-shaped gold layer is owned by dbt. v1 (job_market_pipeline) stays deployed and untouched.
+
+  '
+labels:
+  lane: job_market
+  project: '01'
+  catalog_mode: jdbc
+  version: '2'
+inputs:
+- id: dt
+  type: STRING
+  defaults: '{{ now() | date(''yyyy-MM-dd'') }}'
+  description: Partition/report date for the raw bronze payload and the gate artifact.
+tasks:
+- id: conform
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: Bronze comments -> lake.silver.job_postings (company/role/location/remote/salary regex parse, dedupe on _hash). Parse coverage emitted as a report file.
+  outputFiles:
+  - conform_report.json
+  commands:
+  - python scripts/conform.py --report-out conform_report.json
+- id: dbt_build
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'dbt build --target prod: materialise lake.gold.job_market_daily + lake.gold.training_set and run the dbt tests. training_set.run_id is the execution id; as_of is the run date.'
+  commands:
+  - dbt build --project-dir dbt --profiles-dir dbt --target prod
+- id: features_reference
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: Refresh ONLY lake.gold.train_reference from silver (frozen drift reference taken at train time). The dbt-owned gold tables are left untouched.
+  outputFiles:
+  - features_report.json
+  commands:
+  - python scripts/features.py --reference-only --report-out features_report.json
+- id: train
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: Salary model from gold.training_set (dbt-built), grouped split by company, logged+registered to MLflow as hn_salary_model; the champion alias moves only on a strictly better holdout metric.
+  outputFiles:
+  - train_report.json
+  commands:
+  - python scripts/train.py --report-out train_report.json
+- id: score
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: mlflow.sklearn.load_model('models:/hn_salary_model@champion') -> lake.gold.scores -> rebuild serving.postings_worklist in Postgres.
+  outputFiles:
+  - score_report.json
+  commands:
+  - python scripts/score.py --report-out score_report.json
+- id: monitor
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: PSI of silver vs the frozen training reference + MAE on newly labelled rows -> artifacts/monitoring/gate.json (also s3://lake/artifacts/monitoring/dt=<dt>/gate.json). Always exits 0; the breach decision lives in the artifact.
+  outputFiles:
+  - gate.json
+  commands:
+  - python scripts/monitor.py --dt "{{ inputs.dt }}" --gate-out gate.json
+errors:
+- id: alert_on_failure
+  type: io.kestra.plugin.core.log.Log
+  message: job_market_pipeline_v2 failed - check Kestra at http://localhost:8082
+  level: ERROR
+outputs:
+- id: conform_report
+  type: STRING
+  value: '{{ outputs.conform.outputFiles[''conform_report.json''] }}'
+- id: features_report
+  type: STRING
+  value: '{{ outputs.features_reference.outputFiles[''features_report.json''] }}'
+- id: train_report
+  type: STRING
+  value: '{{ outputs.train.outputFiles[''train_report.json''] }}'
+- id: score_report
+  type: STRING
+  value: '{{ outputs.score.outputFiles[''score_report.json''] }}'
+- id: gate_report
+  type: STRING
+  value: '{{ outputs.monitor.outputFiles[''gate.json''] }}'

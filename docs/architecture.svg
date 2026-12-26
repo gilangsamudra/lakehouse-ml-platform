@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 870" width="1400" height="870" role="img" aria-labelledby="title desc">
+  <title id="title">Lakehouse ML platform architecture</title>
+  <desc id="desc">Sources feed a Kestra-orchestrated task image that writes bronze, silver, and gold Iceberg tables on SeaweedFS, queried with Trino and dbt, then consumed by Superset, MLflow, a serving Postgres table, and a PSI monitor.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+      <polygon points="0 0, 9 3.5, 0 7" fill="#64748b"/>
+    </marker>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+    </pattern>
+    <style>
+      text { font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; }
+      .eyebrow { font-size: 9px; letter-spacing: 2px; fill: #64748b; font-weight: 600; }
+      .node-title { font-size: 12px; font-weight: 700; fill: #f8fafc; }
+      .node-sub { font-size: 9px; fill: #94a3b8; }
+      .node-note { font-size: 8px; fill: #64748b; }
+      .edge { stroke-width: 1.4; fill: none; }
+      .edge-label { font-size: 8px; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <rect width="1400" height="870" fill="#020617"/>
+  <rect width="1400" height="870" fill="url(#grid)"/>
+
+  <!-- Header -->
+  <circle cx="55" cy="42" r="5" fill="#22d3ee"/>
+  <text x="72" y="47" font-size="20" font-weight="700" fill="#f8fafc" letter-spacing="0.5">LAKEHOUSE ML PLATFORM</text>
+  <text x="72" y="66" font-size="10" fill="#94a3b8">single-node medallion platform · Docker Compose · all services bound to 127.0.0.1</text>
+  <text x="1320" y="47" text-anchor="end" font-size="10" fill="#22d3ee">6 containers</text>
+  <text x="1320" y="64" text-anchor="end" font-size="8" fill="#64748b">local proof-of-concept</text>
+
+  <!-- SOURCES -->
+  <text x="40" y="102" class="eyebrow">SOURCES</text>
+  <rect x="40" y="116" width="290" height="72" rx="7" fill="#0f172a" stroke="#475569" stroke-width="1.4"/>
+  <rect x="40.8" y="116.8" width="288.4" height="70.4" rx="6.2" fill="#1e293b" fill-opacity="0.55" stroke="none"/>
+  <text x="56" y="139" class="node-title">Hacker News · Who is hiring?</text>
+  <text x="56" y="156" class="node-sub">Algolia API · 292 postings</text>
+  <text x="56" y="173" class="node-note">salary / role / location parser</text>
+
+  <rect x="370" y="116" width="290" height="72" rx="7" fill="#0f172a" stroke="#475569" stroke-width="1.4"/>
+  <rect x="370.8" y="116.8" width="288.4" height="70.4" rx="6.2" fill="#1e293b" fill-opacity="0.55" stroke="none"/>
+  <text x="386" y="139" class="node-title">iBox · Apple desktop prices</text>
+  <text x="386" y="156" class="node-sub">Next.js pages · 24 SKU-days</text>
+  <text x="386" y="173" class="node-note">daily lane · currently paused</text>
+
+  <rect x="700" y="116" width="290" height="72" rx="7" fill="#0f172a" stroke="#475569" stroke-width="1.4"/>
+  <rect x="700.8" y="116.8" width="288.4" height="70.4" rx="6.2" fill="#1e293b" fill-opacity="0.55" stroke="none"/>
+  <text x="716" y="139" class="node-title">PIHPS + Open-Meteo</text>
+  <text x="716" y="156" class="node-sub">10 food commodities · 6 regions</text>
+  <text x="716" y="173" class="node-note">rolling ~1-week price window</text>
+
+  <rect x="1030" y="116" width="290" height="72" rx="7" fill="#0f172a" stroke="#475569" stroke-width="1.4"/>
+  <rect x="1030.8" y="116.8" width="288.4" height="70.4" rx="6.2" fill="#1e293b" fill-opacity="0.55" stroke="none"/>
+  <text x="1046" y="139" class="node-title">PyPI + npm + HN</text>
+  <text x="1046" y="156" class="node-sub">downloads and mention share</text>
+  <text x="1046" y="173" class="node-note">13 techs tracked</text>
+
+  <!-- source arrows -->
+  <line x1="185" y1="188" x2="185" y2="218" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+  <line x1="515" y1="188" x2="515" y2="218" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+  <line x1="845" y1="188" x2="845" y2="218" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+  <line x1="1175" y1="188" x2="1175" y2="218" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+
+  <!-- ORCHESTRATION -->
+  <text x="40" y="213" class="eyebrow">ORCHESTRATE</text>
+  <rect x="40" y="228" width="610" height="94" rx="7" fill="#0f172a" stroke="#fb923c" stroke-width="1.6"/>
+  <rect x="40.8" y="228.8" width="608.4" height="92.4" rx="6.2" fill="#fb923c" fill-opacity="0.13" stroke="none"/>
+  <text x="58" y="253" class="node-title">Kestra · four flows, one task image</text>
+  <text x="58" y="271" class="node-sub">job_market_pipeline_v2 (manual) · tech_signal_pipeline · food_weather_pipeline</text>
+  <text x="58" y="288" class="node-sub">apple_price_pipeline (disabled) · Asia/Jakarta schedules for the daily lanes</text>
+  <text x="58" y="306" class="node-note">07:30 tech signals · 12:00 food × weather · 08:30 apple (paused) · job market run manually</text>
+
+  <line x1="650" y1="275" x2="688" y2="275" class="edge" stroke="#fb923c" marker-end="url(#arrow)"/>
+  <text x="669" y="267" text-anchor="middle" class="edge-label">run</text>
+
+  <rect x="695" y="228" width="625" height="94" rx="7" fill="#0f172a" stroke="#34d399" stroke-width="1.6"/>
+  <rect x="695.8" y="228.8" width="623.4" height="92.4" rx="6.2" fill="#34d399" fill-opacity="0.12" stroke="none"/>
+  <text x="713" y="253" class="node-title">lakehouse-task:1.x · one image for every stage</text>
+  <text x="713" y="273" class="node-sub">ingest → conform → dbt build → features → train → score → monitor</text>
+  <text x="713" y="291" class="node-sub">Python 3.12 · dbt-core 1.9.11 · dbt-trino 1.9.3 · MLflow 3.17.1</text>
+  <text x="713" y="308" class="node-note">same image locally and in Kestra · no pip install at task runtime</text>
+
+  <!-- arrow from task image to lakehouse -->
+  <line x1="1007" y1="322" x2="1007" y2="349" class="edge" stroke="#34d399" marker-end="url(#arrow)"/>
+  <text x="1022" y="340" class="edge-label">write</text>
+
+  <!-- LAKEHOUSE -->
+  <rect x="40" y="355" width="1280" height="250" rx="12" fill="#0f172a" fill-opacity="0.35" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="7,4"/>
+  <text x="58" y="378" class="eyebrow" fill="#a78bfa">LAKEHOUSE</text>
+  <text x="1300" y="378" text-anchor="end" class="node-note">SeaweedFS S3 s3://lake · Iceberg catalog in Postgres · Trino :8090 (catalog lake)</text>
+
+  <rect x="70" y="398" width="270" height="85" rx="7" fill="#0f172a" stroke="#fbbf24" stroke-width="1.6"/>
+  <rect x="70.8" y="398.8" width="268.4" height="83.4" rx="6.2" fill="#fbbf24" fill-opacity="0.14" stroke="none"/>
+  <text x="86" y="422" class="node-title">BRONZE</text>
+  <text x="86" y="440" class="node-sub">raw JSON / Parquet, one folder per lane</text>
+  <text x="86" y="457" class="node-sub">idempotent on _hash</text>
+  <text x="86" y="473" class="node-note">no in-place edits · replay ingestion</text>
+
+  <line x1="340" y1="440" x2="392" y2="440" class="edge" stroke="#fbbf24" marker-end="url(#arrow)"/>
+  <text x="366" y="432" text-anchor="middle" class="edge-label">parse</text>
+
+  <rect x="397" y="398" width="270" height="85" rx="7" fill="#0f172a" stroke="#22d3ee" stroke-width="1.6"/>
+  <rect x="397.8" y="398.8" width="268.4" height="83.4" rx="6.2" fill="#22d3ee" fill-opacity="0.12" stroke="none"/>
+  <text x="413" y="422" class="node-title">SILVER</text>
+  <text x="413" y="440" class="node-sub">typed, deduped rows</text>
+  <text x="413" y="457" class="node-sub">salary / role / location / remote</text>
+  <text x="413" y="473" class="node-note">--rebuild recreates from bronze</text>
+
+  <line x1="667" y1="440" x2="719" y2="440" class="edge" stroke="#22d3ee" marker-end="url(#arrow)"/>
+  <text x="693" y="432" text-anchor="middle" class="edge-label">dbt</text>
+
+  <rect x="724" y="398" width="270" height="85" rx="7" fill="#0f172a" stroke="#a78bfa" stroke-width="1.6"/>
+  <rect x="724.8" y="398.8" width="268.4" height="83.4" rx="6.2" fill="#a78bfa" fill-opacity="0.14" stroke="none"/>
+  <text x="740" y="422" class="node-title">GOLD</text>
+  <text x="740" y="440" class="node-sub">job_market_daily · training_set · star marts</text>
+  <text x="740" y="457" class="node-sub">apple / food / tech lane marts</text>
+  <text x="740" y="473" class="node-note">dbt tests gate every build</text>
+
+  <rect x="1022" y="398" width="268" height="85" rx="7" fill="#0f172a" stroke="#a78bfa" stroke-width="1.6"/>
+  <rect x="1022.8" y="398.8" width="266.4" height="83.4" rx="6.2" fill="#a78bfa" fill-opacity="0.10" stroke="none"/>
+  <text x="1038" y="422" class="node-title">ICEBERG TABLES</text>
+  <text x="1038" y="440" class="node-sub">SeaweedFS s3://lake (S3 API)</text>
+  <text x="1038" y="457" class="node-sub">catalog bookkeeping in Postgres</text>
+  <text x="1038" y="473" class="node-note">queried through Trino catalog lake</text>
+
+  <text x="70" y="525" class="node-note">Storage rule: Postgres stores state, metadata and a serving copy — not the warehouse. Raw payloads and Iceberg data files share the same bucket.</text>
+  <text x="70" y="544" class="node-note">Model rule: train_reference is frozen and never dbt-managed, so drift compares against the population the model actually saw.</text>
+
+  <!-- arrows down to consume -->
+  <line x1="210" y1="605" x2="210" y2="648" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+  <line x1="545" y1="605" x2="545" y2="648" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+  <line x1="880" y1="605" x2="880" y2="648" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+  <line x1="1215" y1="605" x2="1215" y2="648" class="edge" stroke="#64748b" marker-end="url(#arrow)"/>
+
+  <!-- CONSUME -->
+  <text x="40" y="644" class="eyebrow">CONSUME / OPERATE</text>
+  <rect x="40" y="660" width="290" height="112" rx="7" fill="#0f172a" stroke="#22d3ee" stroke-width="1.6"/>
+  <rect x="40.8" y="660.8" width="288.4" height="110.4" rx="6.2" fill="#22d3ee" fill-opacity="0.12" stroke="none"/>
+  <text x="56" y="684" class="node-title">Superset · 4 dashboards</text>
+  <text x="56" y="702" class="node-sub">job market · apple · food × weather</text>
+  <text x="56" y="719" class="node-sub">tech signals</text>
+  <text x="56" y="740" class="node-note">charts read Trino catalog lake</text>
+  <text x="56" y="757" class="node-note">dashboard JSON built by script</text>
+
+  <rect x="370" y="660" width="290" height="112" rx="7" fill="#0f172a" stroke="#34d399" stroke-width="1.6"/>
+  <rect x="370.8" y="660.8" width="288.4" height="110.4" rx="6.2" fill="#34d399" fill-opacity="0.12" stroke="none"/>
+  <text x="386" y="684" class="node-title">MLflow · model registry</text>
+  <text x="386" y="702" class="node-sub">hn_salary_model · v8 latest</text>
+  <text x="386" y="719" class="node-sub">alias @champion → version 6</text>
+  <text x="386" y="740" class="node-note">classifier mode at 44 labels</text>
+  <text x="386" y="757" class="node-note">alias moves only on strict improvement</text>
+
+  <rect x="700" y="660" width="290" height="112" rx="7" fill="#0f172a" stroke="#fbbf24" stroke-width="1.6"/>
+  <rect x="700.8" y="660.8" width="288.4" height="110.4" rx="6.2" fill="#fbbf24" fill-opacity="0.12" stroke="none"/>
+  <text x="716" y="684" class="node-title">Postgres · serving</text>
+  <text x="716" y="702" class="node-sub">serving.postings_worklist · 200 rows</text>
+  <text x="716" y="719" class="node-sub">model score refreshed by score stage</text>
+  <text x="716" y="740" class="node-note">also holds Kestra + MLflow + Superset state</text>
+  <text x="716" y="757" class="node-note">single loopback instance :5442</text>
+
+  <rect x="1030" y="660" width="290" height="112" rx="7" fill="#0f172a" stroke="#fb7185" stroke-width="1.6"/>
+  <rect x="1030.8" y="660.8" width="288.4" height="110.4" rx="6.2" fill="#fb7185" fill-opacity="0.12" stroke="none"/>
+  <text x="1046" y="684" class="node-title">Monitor · PSI gate</text>
+  <text x="1046" y="702" class="node-sub">gate.json · always exits 0</text>
+  <text x="1046" y="719" class="node-sub">decision lives in the artifact</text>
+  <text x="1046" y="740" class="node-note">compares against frozen train_reference</text>
+  <text x="1046" y="757" class="node-note">optional S3 copy</text>
+
+  <!-- footer -->
+  <line x1="40" y1="802" x2="1320" y2="802" stroke="#1e293b" stroke-width="1"/>
+  <text x="40" y="826" class="node-note">verified at 2026-12-26 · 292 postings · 44 disclose salary (15.1%) · dbt tests gate every gold build · two successful job_market_pipeline_v2 runs (30.9 s / 35.0 s)</text>
+  <text x="1320" y="826" text-anchor="end" class="node-note">docs/architecture.svg</text>
+</svg>

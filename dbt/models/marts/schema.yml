@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: job_market_daily
+    description: >
+      Daily posting aggregates (rows per posting day, salary coverage, remote share, top-10
+      location and role maps). Rebuilt wholesale on every build; reads only silver.
+    columns:
+      - name: posting_day
+        description: Posting date (yyyy-mm-dd) or 'unknown' when silver.posted_at is blank.
+        tests:
+          - not_null
+      - name: postings
+        description: Number of silver postings for the day.
+        tests:
+          - not_null
+      - name: postings_with_salary
+        description: Postings with a parsed salary_mid.
+      - name: remote_share
+        description: Fraction of the day's postings flagged remote, rounded to 4 dp.
+      - name: top_locations
+        description: map(varchar,bigint) of the up-to-10 most common location buckets.
+      - name: role_mix
+        description: map(varchar,bigint) of the up-to-10 most common role buckets.
+      - name: as_of
+        description: Build date stamp (yyyy-mm-dd); the run date unless overridden with --vars.
+
+  - name: training_set
+    description: >
+      Labelled rows only (salary_mid parsed), with the model feature columns train.py reads.
+      Rebuilt wholesale on every build. gold.train_reference is a separate train-time snapshot
+      and is deliberately not produced here.
+    columns:
+      - name: posting_id
+        description: Silver posting id (one labelled row per posting).
+        tests:
+          - not_null
+          - unique
+      - name: remote
+        description: Remote flag, defaulted to false when silver has null.
+        tests:
+          - accepted_values:
+              values: ['true', 'false']
+              quote: false
+      - name: salary_mid
+        description: Parsed salary midpoint; never negative (assert_salary_mid_non_negative).
+      - name: as_of
+        description: Build date stamp (yyyy-mm-dd).
+      - name: run_id
+        description: KESTRA_RUN_ID / RUN_ID of the build, or 'manual'.

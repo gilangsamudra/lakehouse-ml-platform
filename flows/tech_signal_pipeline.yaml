@@ -1,0 +1,116 @@
+id: tech_signal_pipeline
+namespace: project01.tech_signals
+description: 'Tech-signals lane: package downloads (PyPI + npm) and HN hiring-thread comments
+  -> bronze (tech_downloads_raw + hn_hiring_comments) -> silver (tech_downloads_daily +
+  tech_mentions_monthly) -> dbt build --target prod (gold.tech_*). Python owns ingest/conform;
+  dbt owns the SQL-shaped gold lead-lag analysis. Sibling to project01.job_market and
+  project01.apple_prices.
+
+  '
+labels:
+  lane: tech_signals
+  project: '01'
+  catalog_mode: jdbc
+  version: '1'
+triggers:
+- id: daily_0730
+  type: io.kestra.plugin.core.trigger.Schedule
+  cron: '30 7 * * *'
+  timezone: Asia/Jakarta
+inputs:
+- id: dt
+  type: STRING
+  defaults: '{{ now() | date(''yyyy-MM-dd'') }}'
+  description: Report/end date for the downloads backfill (ingest uses the default when not passed).
+tasks:
+- id: ingest
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'Fetch PyPI overall + npm range downloads (idempotent MERGE on sha1(ecosystem|package|dt)) and HN hiring-thread comments (resumable: skips threads already in bronze.hn_hiring_comments), writing lake.bronze.tech_downloads_raw and lake.bronze.hn_hiring_comments.'
+  outputFiles:
+  - ingest_report.json
+  commands:
+  - python scripts/tech_ingest.py --report-out ingest_report.json
+- id: conform
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'Bronze -> silver: lake.silver.tech_downloads_daily (package->tech map) and lake.silver.tech_mentions_monthly (word-boundary regex on raw comment text). Both rebuilt wholesale each run.'
+  outputFiles:
+  - conform_report.json
+  commands:
+  - python scripts/tech_conform.py --report-out conform_report.json
+- id: dbt_build
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'dbt build --target prod: materialise gold.tech_downloads_daily / tech_mention_share_monthly / tech_lead_lag / tech_signal_latest and run the tech tests (plus the pre-existing job_market and apple models/tests, unchanged).'
+  commands:
+  - dbt build --project-dir dbt --profiles-dir dbt --target prod
+errors:
+- id: alert_on_failure
+  type: io.kestra.plugin.core.log.Log
+  message: tech_signal_pipeline failed - check Kestra at http://localhost:8082
+  level: ERROR
+outputs:
+- id: ingest_report
+  type: STRING
+  value: '{{ outputs.ingest.outputFiles[''ingest_report.json''] }}'
+- id: conform_report
+  type: STRING
+  value: '{{ outputs.conform.outputFiles[''conform_report.json''] }}'

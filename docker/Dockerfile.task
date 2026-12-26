@@ -1,0 +1,33 @@
+# Runtime image for every job_market_pipeline task in Kestra (lane project01).
+#
+# A slim Python
+# base with all pipeline deps baked in, so Kestra tasks never pip-install at runtime (per-task
+# `dependencies:` + namespace files fails with "No interpreter found" on this Kestra build).
+#
+# Everything here is a binary wheel on cp312 (manylinux64), so the slim base is enough.
+#   docker build -f docker/Dockerfile.task -t lakehouse-task:1.1.0 .
+#
+# 1.1.0 (Phase 2): adds the dbt toolchain for the SQL-shaped gold layer.
+#   dbt-core + dbt-trino pinned. dbt-trino 1.9.3 requires trino~=0.331, so the Trino client
+#   moves from 0.329.0 to 0.331.0 (same DBAPI surface, all callers unchanged). Staying on
+#   0.331.0 keeps requests==2.31.0 (0.336 would force requests>=2.32.4).
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN pip install \
+    "numpy==1.26.4" \
+    "pandas==2.2.2" \
+    "scikit-learn==1.4.2" \
+    "mlflow==3.17.1" \
+    "boto3==1.34.102" \
+    "botocore==1.34.102" \
+    "psycopg2-binary==2.9.9" \
+    "requests==2.31.0" \
+    "trino==0.331.0" \
+    "pyarrow==16.1.0" \
+    "dbt-core==1.9.11" \
+    "dbt-trino==1.9.3"

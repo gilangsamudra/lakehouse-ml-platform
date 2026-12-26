@@ -1,0 +1,229 @@
+version: 2
+
+# Star schema on top of silver. Keys are deterministic md5 hashes of the natural key:
+#   lower(to_hex(md5(to_utf8(coalesce(natural_key, 'unknown'))))) as varchar
+# Every dimension carries exactly one labelled unknown member (is_unknown = true) so facts
+# with unparsed attributes still join and are visible as such.
+
+models:
+  - name: dim_date
+    description: >
+      One row per calendar day from min(posted_at) - 30 days to max(posted_at) + 365 days,
+      generated with Trino sequence()/unnest. date_key is the yyyymmdd integer fact FK.
+    columns:
+      - name: date_key
+        description: yyyymmdd integer key.
+        tests:
+          - not_null
+          - unique
+      - name: date_day
+        description: The calendar date (one row per day).
+        tests:
+          - not_null
+          - unique
+      - name: year
+        description: Calendar year.
+      - name: quarter
+        description: Quarter 1-4.
+      - name: month
+        description: Month 1-12.
+      - name: month_name
+        description: Full month name (e.g. November).
+      - name: day_of_week
+        description: ISO day of week, 1 = Monday .. 7 = Sunday.
+      - name: day_name
+        description: Weekday name (e.g. Monday).
+      - name: is_weekend
+        description: True for Saturday and Sunday.
+
+  - name: dim_company
+    description: >
+      Current slice of the SCD2 company history (dim_company_history snapshot) plus one
+      labelled unknown member. company_key hashes company_bucket.
+    columns:
+      - name: company_key
+        description: md5 hash of company_bucket (the SCD2 natural key).
+        tests:
+          - not_null
+          - unique
+      - name: company_bucket
+        description: Normalised company bucket; 'unknown' for the synthetic member.
+        tests:
+          - not_null
+      - name: company_name
+        description: Representative parsed company label (min over the bucket).
+      - name: first_seen
+        description: Earliest posting date observed for the bucket.
+      - name: last_seen
+        description: Latest posting date observed for the bucket.
+      - name: posting_count
+        description: Postings observed for the bucket when this version was snapshotted.
+      - name: valid_from
+        description: SCD2 validity start (snapshot dbt_valid_from).
+      - name: valid_to
+        description: SCD2 validity end; null for the current version.
+      - name: is_current
+        description: True when the row is the current version.
+        tests:
+          - not_null
+      - name: is_unknown
+        description: True only for the single labelled unknown member.
+
+  - name: dim_role
+    description: >
+      One row per parsed role_bucket (13 categories) plus one labelled unknown member.
+    columns:
+      - name: role_key
+        description: md5 hash of role_bucket.
+        tests:
+          - not_null
+          - unique
+      - name: role_bucket
+        description: Role category bucket; 'unknown' for the synthetic member.
+        tests:
+          - not_null
+      - name: role_label
+        description: Human label (each hyphen/space token capitalised).
+      - name: is_unknown
+        description: True only for the unknown member.
+
+  - name: dim_location
+    description: >
+      One row per parsed location_bucket plus one labelled unknown member.
+    columns:
+      - name: location_key
+        description: md5 hash of location_bucket.
+        tests:
+          - not_null
+          - unique
+      - name: location_bucket
+        description: Location bucket; 'unknown' for the synthetic member.
+        tests:
+          - not_null
+      - name: is_unknown
+        description: True only for the unknown member.
+
+  - name: dim_remote
+    description: >
+      Two real members (true, false) plus one labelled unknown member.
+    columns:
+      - name: remote_key
+        description: md5 hash of the boolean natural key ('true'/'false'/'unknown').
+        tests:
+          - not_null
+          - unique
+      - name: remote_value
+        description: True/false for real members, null for the unknown member.
+      - name: remote_label
+        description: "Remote, On-site or Unknown."
+      - name: is_unknown
+        description: True only for the unknown member.
+
+  - name: fct_postings
+    description: >
+      One row per posting (292). Degenerate posting_id plus conformed dimension keys and
+      salary measures. Keys resolve through coalesce(bucket, 'unknown') and are never null.
+    columns:
+      - name: posting_id
+        description: Silver posting id (degenerate dimension / grain).
+        tests:
+          - not_null
+          - unique
+      - name: date_key
+        description: FK to dim_date (yyyymmdd).
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: company_key
+        description: FK to dim_company.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_company')
+              field: company_key
+      - name: role_key
+        description: FK to dim_role.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_role')
+              field: role_key
+      - name: location_key
+        description: FK to dim_location.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_location')
+              field: location_key
+      - name: remote_key
+        description: FK to dim_remote.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_remote')
+              field: remote_key
+      - name: salary_min
+        description: Parsed salary lower bound.
+      - name: salary_max
+        description: Parsed salary upper bound.
+      - name: salary_mid
+        description: Parsed salary midpoint (null when not disclosed).
+      - name: is_salary_disclosed
+        description: True when salary_mid is present.
+        tests:
+          - not_null
+      - name: posted_at
+        description: Original silver posted_at string (yyyy-mm-dd).
+      - name: source_story_id
+        description: Source HN story id.
+      - name: run_id
+        description: Conform run id (_run_id) that produced the posting.
+
+  - name: fct_salary_disclosure
+    description: >
+      One row per posting with a parsed salary_mid (44). Narrow salary fact over the same
+      posting grain; key resolution matches fct_postings.
+    columns:
+      - name: posting_id
+        description: Silver posting id (grain).
+        tests:
+          - not_null
+          - unique
+      - name: date_key
+        description: FK to dim_date.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: company_key
+        description: FK to dim_company.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_company')
+              field: company_key
+      - name: role_key
+        description: FK to dim_role.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_role')
+              field: role_key
+      - name: location_key
+        description: FK to dim_location.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_location')
+              field: location_key
+      - name: salary_mid
+        description: Salary midpoint (strictly positive; star_fct_salary_positive).
+      - name: salary_min
+        description: Salary lower bound.
+      - name: salary_max
+        description: Salary upper bound.
+      - name: currency
+        description: Parsed currency code.

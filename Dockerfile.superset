@@ -1,0 +1,15 @@
+# Superset 4.1.2 + the two drivers this stack needs.
+#
+# Why this exists: apache/superset:4.1.2 ships without a PostgreSQL DBAPI (its own metadata
+# database is Postgres here) and without the Trino client (the lakehouse dashboard reads
+# gold.job_market_daily through trino://). One thin layer, no other change to the upstream image.
+#
+#   docker build -f Dockerfile.superset -t lakehouse-superset:4.1.2 .
+
+FROM apache/superset:4.1.2
+
+USER root
+RUN pip install --no-cache-dir \
+      psycopg2-binary==2.9.9 \
+      sqlalchemy-trino==0.5.0
+USER superset

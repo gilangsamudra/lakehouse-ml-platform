@@ -1,0 +1,116 @@
+version: 2
+
+models:
+  - name: food_prices_daily
+    description: >
+      Clean daily staple-food price series, one row per (commodity, price_date), with 7-/30-
+      observation moving averages and a 7-observation price change. Prices accumulate forward
+      one trading day at a time (the PIHPS endpoint serves only a rolling ~1-week window);
+      on day one the moving averages and pct_change_7d are NULL.
+    columns:
+      - name: commodity
+        description: PIHPS commodity name.
+        tests:
+          - not_null
+      - name: price_date
+        description: Price day (yyyy-mm-dd).
+        tests:
+          - not_null
+      - name: price_idr_per_kg
+        description: Reported price in IDR per reported unit (denomination kept in bronze).
+        tests:
+          - not_null
+      - name: d7
+        description: 7-observation moving average of price.
+      - name: d30
+        description: 30-observation moving average of price.
+      - name: pct_change_7d
+        description: 7-observation price change, percent.
+    tests:
+      - unique:
+          column_name: "(commodity, price_date)"
+
+  - name: weather_region_daily
+    description: >
+      Weather per (region, weather_date): trailing 30-day precipitation sum, dry-day count
+      (< 1 mm), and a precipitation anomaly vs the same calendar window in prior years.
+    columns:
+      - name: region
+        description: Production centre (fixed coordinates in the food_common config).
+        tests:
+          - not_null
+      - name: weather_date
+        description: Weather day (yyyy-mm-dd).
+        tests:
+          - not_null
+      - name: precip_mm
+        description: Daily precipitation sum (mm), >= 0 (see singular test).
+      - name: tmax_c
+        description: Daily max temperature (°C).
+      - name: tmin_c
+        description: Daily min temperature (°C).
+      - name: precip_30d_sum
+        description: Sum of precipitation over the trailing 30 observations.
+      - name: precip_anomaly_pct
+        description: Percent deviation of precip_30d_sum from the same-window prior-year mean.
+      - name: dry_days_30
+        description: Number of days in the trailing 30 with precipitation < 1 mm.
+    tests:
+      - unique:
+          column_name: "(region, weather_date)"
+
+  - name: food_weather_leadlag
+    description: >
+      For each commodity x region x lag 0..12 weeks: Pearson correlation between weekly
+      precipitation anomaly and weekly price change (weather shifted back by lag), plus n_obs
+      overlapping weeks and a best_lag flag. The full cross product is returned, so day one
+      yields rows with n_obs <= 1 and corr NULL.
+    columns:
+      - name: commodity
+        description: PIHPS commodity name.
+        tests:
+          - not_null
+      - name: region
+        description: Production centre.
+        tests:
+          - not_null
+      - name: lag_weeks
+        description: Weeks the weather series is shifted back (0..12).
+        tests:
+          - not_null
+          - accepted_values:
+              values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+              quote: false
+      - name: corr
+        description: Pearson correlation (NULL for degenerate single-pair groups).
+      - name: n_obs
+        description: Number of overlapping (anomaly, pct_change) weeks.
+      - name: best_lag
+        description: 1 on the lag with the largest |corr| per (commodity, region), else 0.
+
+  - name: food_weather_summary
+    description: >
+      One row per commodity: strongest (region, lag), correlation, direction, weeks of price
+      history, and status (insufficient_history when weeks < 12).
+    columns:
+      - name: commodity
+        description: PIHPS commodity name.
+        tests:
+          - not_null
+          - unique
+      - name: strongest_region
+        description: Region with the strongest qualifying correlation (NULL when none).
+      - name: best_lag_weeks
+        description: Best lag in weeks (NULL when none).
+      - name: corr
+        description: Correlation at best_lag_weeks.
+      - name: direction
+        description: positive / negative / insufficient.
+      - name: weeks_of_history
+        description: Distinct calendar weeks with a price observation.
+      - name: status
+        description: insufficient_history (weeks < 12) or ready.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['insufficient_history', 'ready']

@@ -1,0 +1,239 @@
+# lakehouse-ml-platform - local medallion lakehouse.
+#
+#   bronze/silver/gold  : Iceberg tables in the `lake` bucket on SeaweedFS, queried by Trino
+#   postgres            : STATE ONLY (kestra repo, mlflow backend, superset metadata,
+#                         iceberg bookkeeping in jdbc mode, the small serving.postings_worklist)
+#   kestra task run     : sibling containers via the mounted docker socket; they reach the stack
+#                         through host.docker.internal:<published host port> (see the flow env block)
+#
+#  compose project name = lakehouse  (containers all start with lakehouse-)
+#  Every host bind is 127.0.0.1 only; the compose project is self-contained.
+#
+#    CATALOG_MODE=rest  -> trino/catalog/rest/lake.properties   (Iceberg REST catalog on SeaweedFS :8181)
+#    CATALOG_MODE=jdbc  -> trino/catalog/jdbc/lake.properties   (Iceberg bookkeeping on Postgres)
+
+name: lakehouse
+
+networks:
+  lakehouse-net:
+    name: lakehouse-net
+
+volumes:
+  lakehouse-pgdata:
+  seaweedfs-data:
+  kestra-storage:
+  superset-home:
+
+
+services:
+  # ---------------------------------------------------------------- postgres
+  lakehouse-postgres:
+    image: postgres:16-alpine
+    container_name: lakehouse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - lakehouse-pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5442:5432"       # host 5442 free at build time; 5432 belongs to churn stacks
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [lakehouse-net]
+
+  # -------------------------------------------------------------- seaweedfs
+  # One `weed server` process running master + volume + filer + S3 gateway + Iceberg REST
+  # catalog. The `weed` command line here is the discovered one (see README section
+  # "SeaweedFS command line" - it was taken from `weed server --help`, not guessed).
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    container_name: lakehouse-seaweedfs
+    restart: unless-stopped
+    # Discovered from `docker run --rm chrislusf/seaweedfs server --help` + source of the
+    # image's entrypoint (see README "SeaweedFS command line"). Key flags:
+    #   -master/-volume/-filer/-s3   default ports 9333 / 8080 / 8888 / 8333
+    #   -s3.port.iceberg=8181        Iceberg REST catalog (default 8181, pinned explicitly)
+    #   -s3.config=...               identities JSON with accessKey/secretKey (deploy/seaweedfs/s3.json)
+    #                                NOTE: `-s3.key.file` is the TLS private-key flag here
+    #                                (paired with -s3.cert.file) - passing it without a cert
+    #                                fatals the S3 server ("both certFile and keyFile required").
+    #   (no -volume.max override)    the image entrypoint default (-volume.max=0) auto-sizes the
+    #                                volume count from free disk; hardcoding 12 exhausted the
+    #                                writable-volume pool ("No writable volumes and no free
+    #                                volumes left") once several buckets each owned a collection
+    #   -ip=seaweedfs -ip.bind=0.0.0.0   advertise the service name, bind all interfaces
+    command: >
+      server
+      -dir=/data
+      -ip=seaweedfs
+      -ip.bind=0.0.0.0
+      -master -volume -filer -s3
+      -s3.port.iceberg=8181
+      -s3.config=/etc/seaweedfs/s3.json
+    working_dir: /etc/seaweedfs
+    volumes:
+      - seaweedfs-data:/data
+      - ./deploy/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - ./deploy/seaweedfs/security.toml:/etc/seaweedfs/security.toml:ro
+    ports:
+      - "127.0.0.1:9333:9333"       # master
+      - "127.0.0.1:9340:8080"       # volume server (container 8080 collides with Kestra's 8080 -> remapped)
+      - "127.0.0.1:8888:8888"       # filer
+      - "127.0.0.1:8333:8333"       # S3 gateway
+      - "127.0.0.1:8181:8181"       # Iceberg REST catalog
+      - "127.0.0.1:19333:19333"     # master peer port
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9333/cluster/status || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [lakehouse-net]
+
+  # ------------------------------------------------------------------ trino
+  trino:
+    image: trinodb/trino:latest
+    container_name: lakehouse-trino
+    restart: unless-stopped
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./trino/catalog/${CATALOG_MODE}/lake.properties:/etc/trino/catalog/lake.properties:ro
+      - ./trino/jvm.config:/etc/trino/jvm.config:ro
+      # jdbc catalog mode needs the Postgres JDBC driver inside the iceberg plugin dir
+      # (plugin classloaders are isolated); the jar is vendored from the image's own
+      # postgresql plugin dir via docker cp, so no download step.
+      - ./trino/jdbc-driver/org.postgresql_postgresql-42.7.14.jar:/usr/lib/trino/plugin/iceberg/org.postgresql_postgresql-42.7.14.jar:ro
+    ports:
+      - "127.0.0.1:8090:8080"
+    depends_on:
+      lakehouse-postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    healthcheck:
+      # the trinodb/trino image has no `grep`, so no pipe: curl's -f exit status is the check
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/v1/info"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks: [lakehouse-net]
+
+  # ----------------------------------------------------------------- mlflow
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.17.1
+    container_name: lakehouse-mlflow
+    restart: unless-stopped
+    depends_on:
+      lakehouse-postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    environment:
+      MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:*,127.0.0.1,127.0.0.1:*,host.docker.internal,host.docker.internal:*,lakehouse-mlflow,lakehouse-mlflow:5000"
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      MLFLOW_S3_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_DEFAULT_REGION: us-east-1
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command: >
+      /bin/sh -c "python -m pip install --quiet psycopg2-binary boto3 &&
+      mlflow server
+      --backend-store-uri postgresql+psycopg2://$${POSTGRES_USER}:$${POSTGRES_PASSWORD}@lakehouse-postgres:5432/mlflow
+      --artifacts-destination s3://lake/mlflow
+      --serve-artifacts
+      --host 0.0.0.0 --port 5000"
+    ports:
+      - "127.0.0.1:5002:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks: [lakehouse-net]
+
+  # ----------------------------------------------------------------- kestra
+  kestra:
+    image: kestra/kestra:latest
+    container_name: lakehouse-kestra
+    restart: unless-stopped
+    depends_on:
+      lakehouse-postgres:
+        condition: service_healthy
+    user: "root"                       # drives the host docker socket (proven pattern from churn stack)
+    command: server standalone
+    environment:
+      MICRONAUT_CONFIG_FILES: /etc/config/application.yml
+      KESTRA_SERVER_BASIC_AUTH_USERNAME: ${KESTRA_ADMIN_USER}
+      KESTRA_SERVER_BASIC_AUTH_PASSWORD: ${KESTRA_ADMIN_PASSWORD}
+      # resolved by the ${...} placeholders in application.yml (datasources.default.*)
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # surfaced to flow task containers through {{ envs.S3_* }} in the flow env block
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      POSTGRES_DB: lakehouse
+    volumes:
+      - ./deploy/kestra/application.yml:/etc/config/application.yml:ro
+      - //var/run/docker.sock:/var/run/docker.sock
+      - kestra-storage:/app/storage
+    ports:
+      - "127.0.0.1:8082:8080"
+    healthcheck:
+      # on this kestra build /health is 404 and /api/v1/health is 401/404 even with auth; the
+      # micronaut management endpoints (health lives there) are on :8081 inside the container
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    networks: [lakehouse-net]
+
+  # --------------------------------------------------------------- superset
+  superset:
+    build:
+      context: .
+      dockerfile: Dockerfile.superset
+    image: lakehouse-superset:4.1.2
+    container_name: lakehouse-superset
+    restart: unless-stopped
+    depends_on:
+      lakehouse-postgres:
+        condition: service_healthy
+      trino:
+        condition: service_healthy
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      SUPERSET_CONFIG_PATH: /app/pythonpath/lakehouse_config.py
+      SUPERSET_LOAD_EXAMPLES: "false"
+      PYTHONPATH: /app/pythonpath
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SUPERSET_PG_HOST: lakehouse-postgres
+      SUPERSET_PG_PORT: "5432"
+      SUPERSET_ADMIN_USER: ${SUPERSET_USER}
+      SUPERSET_ADMIN_EMAIL: admin@lakehouse.local
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_PASSWORD}
+    volumes:
+      - ./superset/lakehouse_config.py:/app/pythonpath/lakehouse_config.py:ro
+      - superset-home:/app/superset_home
+    ports:
+      - "127.0.0.1:8089:8088"
+    # init is idempotent: migrate -> ensure the admin exists -> create roles/permissions -> serve
+    # NOTE: kept on one physical line (same trap as the churn stack: a break inside `sh -c "…"`
+    # silently truncates create-admin into an interactive prompt).
+    command: /bin/sh -c "superset db upgrade && (superset fab create-admin --username $$SUPERSET_ADMIN_USER --firstname Lake --lastname Admin --email $$SUPERSET_ADMIN_EMAIL --password $$SUPERSET_ADMIN_PASSWORD || true) && superset init && /usr/bin/run-server.sh"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8088/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks: [lakehouse-net]

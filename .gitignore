@@ -1,0 +1,25 @@
+# secrets
+.env
+
+# local artifacts of runs (never committed)
+artifacts/
+mlruns/
+mlflow-artifacts/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# dbt build output
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+
+# editor/OS noise
+.DS_Store
+Thumbs.db
+
+# logs and local logs
+*.log

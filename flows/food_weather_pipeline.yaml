@@ -1,0 +1,117 @@
+id: food_weather_pipeline
+namespace: project01.food_weather
+description: 'Food-weather lane: PIHPS daily staple-food prices (rolling ~1-week window) + Open-Meteo
+  weather (archive + forecast) -> bronze (food_prices_raw + weather_raw) -> silver
+  (food_prices_daily + weather_daily) -> dbt build --target prod (gold.food_*). Python owns
+  ingest/conform; dbt owns the SQL-shaped gold lead-lag analysis. The price series accumulates
+  forward one day at a time and is never backfilled. Sibling to project01.job_market,
+  project01.apple_prices and project01.tech_signals.
+
+  '
+labels:
+  lane: food_weather
+  project: '01'
+  catalog_mode: jdbc
+  version: '1'
+triggers:
+- id: daily_1200
+  type: io.kestra.plugin.core.trigger.Schedule
+  cron: '0 12 * * *'
+  timezone: Asia/Jakarta
+inputs:
+- id: dt
+  type: STRING
+  defaults: '{{ now() | date(''yyyy-MM-dd'') }}'
+  description: Report date (ingest uses the default when not passed).
+tasks:
+- id: ingest
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'Fetch the PIHPS current price window (last ~6-8 trading days; session + temp_id, 1 request per commodity, 1 s apart) and Open-Meteo weather (1 archive call + 1 forecast call per region per day), MERGE into lake.bronze.food_prices_raw and lake.bronze.weather_raw (idempotent on _hash).'
+  outputFiles:
+  - ingest_report.json
+  commands:
+  - python scripts/food_ingest.py --report-out ingest_report.json
+- id: conform
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'Bronze -> silver: lake.silver.food_prices_daily (one row per commodity/day) and lake.silver.weather_daily (one row per region/day). Both rebuilt wholesale each run.'
+  outputFiles:
+  - conform_report.json
+  commands:
+  - python scripts/food_conform.py --report-out conform_report.json
+- id: dbt_build
+  type: io.kestra.plugin.scripts.python.Commands
+  containerImage: lakehouse-task:1.1.0
+  namespaceFiles:
+    enabled: true
+    include:
+    - scripts/**
+    - dbt/**
+  env:
+    S3_ENDPOINT: http://host.docker.internal:8333
+    S3_ACCESS_KEY: __S3_ACCESS_KEY__
+    S3_SECRET_KEY: __S3_SECRET_KEY__
+    TRINO_HOST: host.docker.internal
+    TRINO_PORT: '8090'
+    TRINO_CATALOG: lake
+    MLFLOW_TRACKING_URI: http://host.docker.internal:5002
+    PG_HOST: host.docker.internal
+    PG_PORT: '5442'
+    PG_DB: lakehouse
+    POSTGRES_USER: __POSTGRES_USER__
+    POSTGRES_PASSWORD: __POSTGRES_PASSWORD__
+    KESTRA_RUN_ID: '{{ execution.id }}'
+  description: 'dbt build --target prod: materialise lake.gold.food_prices_daily / weather_region_daily / food_weather_leadlag / food_weather_summary and run the food tests (plus the pre-existing job_market, apple and tech models/tests, unchanged).'
+  commands:
+  - dbt build --project-dir dbt --profiles-dir dbt --target prod
+errors:
+- id: alert_on_failure
+  type: io.kestra.plugin.core.log.Log
+  message: food_weather_pipeline failed - check Kestra at http://localhost:8082
+  level: ERROR
+outputs:
+- id: ingest_report
+  type: STRING
+  value: '{{ outputs.ingest.outputFiles[''ingest_report.json''] }}'
+- id: conform_report
+  type: STRING
+  value: '{{ outputs.conform.outputFiles[''conform_report.json''] }}'

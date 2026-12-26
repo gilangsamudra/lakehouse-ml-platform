@@ -1,0 +1,71 @@
+version: 2
+
+models:
+  - name: apple_stg_prices
+    description: >
+      Typed view over lake.silver.apple_price_observations joined to apple_skus. The
+      single documented input shape for the apple gold marts.
+    columns:
+      - name: sku
+        description: iBox SKU (natural key).
+      - name: observed_date
+        description: Observation calendar day (yyyy-mm-dd).
+      - name: price_idr
+        description: Listed retail price in IDR.
+      - name: availability
+        description: in_stock / out_of_stock / preorder / unknown.
+
+  - name: apple_price_daily
+    description: >
+      One row per (sku, price_date); the last observation of the day wins.
+    columns:
+      - name: sku
+        description: iBox SKU.
+        tests:
+          - not_null
+      - name: price_date
+        description: Observation calendar day (yyyy-mm-dd).
+        tests:
+          - not_null
+      - name: price_idr
+        description: Listed retail price in IDR (strictly positive; see singular test).
+        tests:
+          - not_null
+      - name: availability
+        description: in_stock / out_of_stock / preorder / unknown.
+        tests:
+          - accepted_values:
+              values: ['in_stock', 'out_of_stock', 'preorder', 'unknown']
+
+  - name: apple_price_features
+    description: >
+      Per-SKU daily price features (moving averages, pct changes, rolling min/max, zscore,
+      days since the rolling-30d minimum). Grain (sku, price_date).
+    columns:
+      - name: sku
+        description: iBox SKU.
+      - name: price_date
+        description: Observation calendar day (yyyy-mm-dd).
+      - name: ma_7
+        description: 7-observation moving average of price_idr.
+      - name: ma_30
+        description: 30-observation moving average of price_idr.
+
+  - name: apple_price_latest
+    description: >
+      One row per SKU: latest price/availability, launch comparison, min/max to date,
+      days observed and per-product-line price rank (cheapest = 1).
+    columns:
+      - name: sku
+        description: iBox SKU (unique).
+        tests:
+          - not_null
+          - unique
+      - name: product_line
+        description: mac_mini or mac_studio.
+      - name: price_idr
+        description: Latest listed retail price in IDR.
+      - name: launch_price_idr
+        description: First observed price (the dimension's launch price).
+      - name: pct_vs_launch
+        description: Percentage change of the latest price vs the launch price.

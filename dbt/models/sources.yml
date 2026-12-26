@@ -1,0 +1,123 @@
+version: 2
+
+# NOTE on layout: dbt 1.9 source *tables* cannot override the source-level `schema`
+# (UnparsedSourceTableDefinition has no schema/database field), so one source group cannot
+# span bronze and silver. We therefore declare two source groups under the same `lake`
+# catalog: `lake` (bronze) and `lake_silver` (silver). This is a dbt constraint, not a data
+# model choice - both are the same Trino catalog, different medallion schema.
+sources:
+  - name: lake
+    description: >
+      Bronze ingest layer written by scripts/ingest.py. dbt reads this; it never writes bronze.
+    database: lake
+    schema: bronze
+    # bronze.hn_comments carries the ingest timestamp used for source freshness.
+    loaded_at_field: _ingested_at
+    freshness:
+      warn_after: {count: 3, period: day}
+      error_after: {count: 7, period: day}
+    tables:
+      - name: hn_comments
+        description: 'Raw "Ask HN: Who is hiring?" comments as ingested (HTML text kept verbatim).'
+        columns:
+          - name: id
+            description: Hacker News comment id (natural key of a comment).
+            tests:
+              - not_null
+
+  - name: lake_silver
+    description: >
+      Silver conform layer written by scripts/conform.py (one row per posting). dbt reads this;
+      it never writes silver.
+    database: lake
+    schema: silver
+    tables:
+      - name: job_postings
+        description: Conformed job postings parsed from lake.bronze.hn_comments.
+        columns:
+          - name: posting_id
+            description: Bronze comment id the posting was parsed from.
+            tests:
+              - not_null
+              - unique
+
+      - name: apple_skus
+        description: Apple desktop SKU dimension (one row per SKU), written by scripts/apple_conform.py.
+        columns:
+          - name: sku
+            description: iBox SKU (natural key).
+            tests:
+              - not_null
+              - unique
+
+      - name: apple_price_observations
+        description: Apple desktop price observations (one row per SKU per day), written by scripts/apple_conform.py.
+        columns:
+          - name: sku
+            description: iBox SKU.
+            tests:
+              - not_null
+          - name: price_idr
+            description: Listed retail price in IDR.
+            tests:
+              - not_null
+
+      - name: tech_downloads_daily
+        description: Tech package downloads (one row per ecosystem/tech/day), written by scripts/tech_conform.py.
+        columns:
+          - name: tech
+            description: Tracked technology (the TECH dictionary key).
+            tests:
+              - not_null
+          - name: download_date
+            description: Download day (yyyy-mm-dd).
+            tests:
+              - not_null
+          - name: downloads
+            description: Daily download count for that ecosystem.
+            tests:
+              - not_null
+
+      - name: tech_mentions_monthly
+        description: HN hiring-thread tech mentions per month, written by scripts/tech_conform.py.
+        columns:
+          - name: month
+            description: Hiring-thread month (yyyy-mm).
+            tests:
+              - not_null
+          - name: tech
+            description: Tracked technology.
+            tests:
+              - not_null
+          - name: mention_share
+            description: mentions / total_comments (0..1).
+            tests:
+              - not_null
+
+      - name: food_prices_daily
+        description: Daily staple-food prices (one row per commodity/day), written by scripts/food_conform.py.
+        columns:
+          - name: price_date
+            description: Price day (yyyy-mm-dd).
+            tests:
+              - not_null
+          - name: commodity
+            description: PIHPS commodity name.
+            tests:
+              - not_null
+          - name: price_idr_per_kg
+            description: Reported price in IDR per reported unit.
+            tests:
+              - not_null
+
+      - name: weather_daily
+        description: Daily weather per region, written by scripts/food_conform.py.
+        columns:
+          - name: weather_date
+            description: Weather day (yyyy-mm-dd).
+            tests:
+              - not_null
+          - name: region
+            description: Production centre.
+            tests:
+              - not_null

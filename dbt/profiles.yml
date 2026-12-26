@@ -1,0 +1,31 @@
+# dbt connection profiles for the lakehouse Trino catalog.
+#
+# Host defaults to host.docker.internal so the same file works inside the task image
+# (run via deploy/run_stage.sh dbt, or as a Kestra task) and, with TRINO_HOST overridden,
+# from the host. No credentials: this stack's Trino is unauthenticated on 127.0.0.1:8090.
+#
+#   dev  -> schema gold_dev  (parity proving ground; never read by the pipeline)
+#   prod -> schema gold      (the live gold layer the pipeline reads)
+lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: trino
+      method: none
+      user: admin
+      host: "{{ env_var('TRINO_HOST', 'host.docker.internal') }}"
+      port: 8090
+      catalog: lake
+      schema: gold_dev
+      threads: 4
+      http_scheme: http
+    prod:
+      type: trino
+      method: none
+      user: admin
+      host: "{{ env_var('TRINO_HOST', 'host.docker.internal') }}"
+      port: 8090
+      catalog: lake
+      schema: gold
+      threads: 4
+      http_scheme: http

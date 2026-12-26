@@ -1,0 +1,47 @@
+# dbt project for the job_market gold layer (Phase 2).
+#
+# The ingest/conform Python stages stay in Python; dbt owns only the SQL-shaped gold
+# aggregates (job_market_daily, training_set). gold.train_reference is deliberately NOT
+# modelled: it is a point-in-time snapshot written by scripts/features.py --reference-only
+# at train time, so dbt must never rebuild it.
+#
+#   dbt build --project-dir dbt --profiles-dir dbt --target dev    # writes gold_dev
+#   dbt build --project-dir dbt --profiles-dir dbt --target prod   # writes gold
+name: 'lakehouse'
+version: '1.0.0'
+config-version: 2
+
+profile: 'lakehouse'
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+seed-paths: ["seeds"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+  - "logs"
+
+models:
+  lakehouse:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+    # Kimball star: dimensions and facts are rebuilt as tables. company_snapshot_src is
+    # the input model for the dim_company SCD2 snapshot (dbt/snapshots/).
+    star:
+      +materialized: table
+    # apple_prices lane: gold marts materialised as tables; apple_stg_prices overrides to
+    # a view in its own file. Writes gold (prod) / gold_dev (dev) like every other model.
+    apple:
+      +materialized: table
+    # tech_signals lane: gold marts materialised as tables. Writes gold (prod) / gold_dev (dev).
+    tech:
+      +materialized: table
+    # food_weather lane: gold marts materialised as tables. Writes gold (prod) / gold_dev (dev).
+    food:
+      +materialized: table

@@ -1,0 +1,41 @@
+# Kestra standalone server config - lakehouse project.
+#
+# Shape proven locally, with the
+# repository/queue moved off H2 onto the lakehouse Postgres (`kestra` database: one writer,
+# survives restarts) and task containers left on the default bridge, reaching the stack's
+# services through host.docker.internal:<published host port> (flow env block).
+
+kestra:
+  server:
+    basic-auth:
+      username: "${KESTRA_ADMIN_USER}"
+      password: "${KESTRA_ADMIN_PASSWORD}"
+      open-urls:
+        - "/health"
+  encryption:
+    secret-key: "8RlPr8E/0twpgE4Hmf6ZgqNDD99ZO7MecyzSRIQh3LQ="
+    iv: "Z1NpVGFjaHVyblAxNQ=="
+    type: h2
+  storage:
+    type: local
+    local:
+      base-path: "/app/storage"
+  repository:
+    type: postgres
+  queue:
+    type: postgres
+
+# Micronaut JDBC data source. NOTE (learned from the startup stack trace): Kestra does NOT use
+# kestra.datasource.* - the Hikari DatasourceConfiguration bean needs entries under
+# [datasources.default], otherwise startup dies with "No bean of type [javax.sql.DataSource]".
+datasources:
+  default:
+    url: "jdbc:postgresql://lakehouse-postgres:5432/kestra"
+    username: "${POSTGRES_USER}"
+    password: "${POSTGRES_PASSWORD}"
+  url: "http://localhost:8082/"
+  plugins:
+    configurations:
+      - type: io.kestra.plugin.scripts.runner.docker.Docker
+        values:
+          volume-enabled: true

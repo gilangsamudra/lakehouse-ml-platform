@@ -1,0 +1,92 @@
+version: 2
+
+models:
+  - name: tech_downloads_daily
+    description: >
+      One row per (tech, download_date): total daily downloads summed across ecosystems,
+      with 7- and 28-day moving averages. The clean, documented input for the lead-lag model.
+    columns:
+      - name: tech
+        description: Tracked technology (the TECH dictionary key).
+        tests:
+          - not_null
+      - name: download_date
+        description: Download day (yyyy-mm-dd).
+        tests:
+          - not_null
+      - name: downloads
+        description: Total daily downloads across the tech's ecosystems (>= 0; see singular test).
+        tests:
+          - not_null
+      - name: d7
+        description: 7-observation moving average of downloads.
+      - name: d28
+        description: 28-observation moving average of downloads.
+
+  - name: tech_mention_share_monthly
+    description: >
+      One row per (month, tech): mention count, total comments for the hiring month, and
+      mention_share = mentions / total_comments (0..1, see singular test). Zero-mention
+      months still carry share = 0.0.
+    columns:
+      - name: month
+        description: Hiring-thread month (yyyy-mm).
+        tests:
+          - not_null
+      - name: tech
+        description: Tracked technology.
+        tests:
+          - not_null
+      - name: mentions
+        description: Comments in the month that mention the tech.
+      - name: total_comments
+        description: Total comments across the month's hiring threads.
+      - name: mention_share
+        description: mentions / total_comments, always between 0 and 1.
+
+  - name: tech_lead_lag
+    description: >
+      For each tech and lag 0..6 months: Pearson correlation between month-over-month download
+      growth and mention share shifted forward by lag_months, plus n_obs overlapping months.
+    columns:
+      - name: tech
+        description: Tracked technology.
+        tests:
+          - not_null
+      - name: lag_months
+        description: Months the mention-share series is shifted forward (0..6).
+        tests:
+          - accepted_values:
+              values: [0, 1, 2, 3, 4, 5, 6]
+              quote: false   # integer column: don't quote the list (Trino rejects int IN ('0','1',...))
+      - name: corr
+        description: Pearson correlation coefficient (NaN for degenerate single-pair groups).
+      - name: n_obs
+        description: Number of overlapping (growth, mention_share) pairs.
+
+  - name: tech_signal_latest
+    description: >
+      One row per tech: latest downloads, 28-day growth %, latest mention share, best lag and
+      correlation, and the signal label (adoption_ahead_of_hiring / hiring_ahead_of_adoption /
+      no_signal).
+    columns:
+      - name: tech
+        description: Tracked technology.
+        tests:
+          - not_null
+          - unique
+      - name: latest_downloads
+        description: Most recent day's total downloads.
+      - name: growth_28d_pct
+        description: Latest downloads vs 28 days prior, as a percentage.
+      - name: latest_mention_share
+        description: Mention share of the most recent hiring month.
+      - name: best_lag_months
+        description: Lag 0..6 with the largest |corr| among lags with n_obs >= 12.
+      - name: best_corr
+        description: Correlation at best_lag_months.
+      - name: signal
+        description: adoption_ahead_of_hiring / hiring_ahead_of_adoption / no_signal.
+        tests:
+          - accepted_values:
+              values: ['adoption_ahead_of_hiring', 'hiring_ahead_of_adoption', 'no_signal']

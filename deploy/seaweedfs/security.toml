@@ -1,0 +1,7 @@
+# Local dev security config for SeaweedFS (cwd of the lakehouse-seaweedfs container).
+# jwt.filer_signing.key gives the embedded IAM/STS service a signing key, removing the
+# "Failed to load IAM configuration: no signing key found for STS service" startup error.
+# Local-only secret value - rotate for anything beyond a laptop stack.
+[jwt.filer_signing]
+key = "local-dev-jwt-signing-key-rotate-me"
+expiresAfter = 86400
