@@ -10,6 +10,9 @@ holds state, metadata and a serving copy — not the warehouse.
 
 [Open the detailed architecture diagram](docs/architecture-detailed.svg).
 
+**2-minute walkthrough:** [docs/demo.mp4](docs/demo.mp4) — architecture, Superset, Kestra and the
+MLflow registry in one pass, with captions.
+
 ## What is actually running
 
 Verified against the local stack on 2026-12-26:
