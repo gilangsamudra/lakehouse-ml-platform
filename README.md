@@ -6,7 +6,9 @@ SeaweedFS stores the data, Iceberg is the table format, Trino is the SQL engine,
 marts, Kestra orchestrates, MLflow versions the model, Superset serves the dashboards, and Postgres
 holds state, metadata and a serving copy — not the warehouse.
 
-![Architecture: sources to Kestra, bronze/silver/gold on Iceberg, Trino, MLflow, Superset and a PSI monitor](docs/architecture.svg)
+![Architecture overview: sources to Kestra, bronze/silver/gold on Iceberg, Trino, MLflow, Superset and a PSI monitor](docs/architecture.svg)
+
+[Open the detailed architecture diagram](docs/architecture-detailed.svg).
 
 ## What is actually running
 
